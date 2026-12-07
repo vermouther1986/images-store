@@ -201,7 +201,11 @@ async function showOrder(id) {
       ${o.order_lines.map(l => `<div class="item"><img src="${img(l.sku)}" alt=""><div><div>${name(l.products?.cn_name)}</div>
         <div class="muted">${esc(l.sku)}</div><div class="num">× ${l.qty}</div></div></div>`).join('')}
       ${o.status === '待发货' ? '<button class="pri big" id="shipBtn" style="margin-top:14px">✓ 核对无误，标记已发货</button>' : ''}
+      ${['待发货', '已发货'].includes(o.status) && o.order_lines.length ? '<button id="editBtn" style="margin-top:14px">✏️ 修改商品 / 数量 / 成交价</button><div id="pkBox2"></div>' : ''}
       ${o.counted && ['待发货', '已发货'].includes(o.status) ? '<button id="cancelBtn" style="margin-top:14px;border-color:var(--bad);color:var(--bad)">撤销这张订单（库存加回）</button>' : ''}</div>`;
+    if ($('#editBtn')) $('#editBtn').onclick = () => {  // 打开修改：用看图选商品，从现在的商品开始改
+      $('#editBtn').remove(); $('#pkBox2').id = 'pkBox'; phonePicker(o, true);
+    };
     if ($('#cancelBtn')) $('#cancelBtn').onclick = async () => {  // 和电脑一样：改成「已撤销」，数据库自动把库存加回（原记录保留）
       if (!confirm('撤销这张订单？\n库存会加回（写一条「撤销」记录，原记录保留）。\n一般只有煤炉取消交易、或者记错了才需要撤销。')) return;
       $('#cancelBtn').disabled = true;
@@ -284,8 +288,9 @@ function bindPick(id) {
 }
 
 // 待确认：看图选商品（和电脑一样）→ 直接写云数据库扣库存，电脑关着也行
-function phonePicker(o) {
+function phonePicker(o, edit = false) {
   const sel = {};  // sku → 件数
+  if (edit) (o.order_lines || []).forEach(l => sel[l.sku] = l.qty);  // ✏️ 修改：从现在的商品开始改
   const matome = /リクエスト|まとめ/.test(o.title || '');
   // 和订单标题像的排前面（标题里的词出现在商品日文名 / 上架标题里），再按有库存
   const words = tnorm(o.title).split(/[\s　]+/).concat(String(o.title || '').normalize('NFKC').split(/\s+/)).map(w => w.toLowerCase()).filter(w => w.length >= 2 && !/^(ミニ四駆|社外品|セット|リクエスト|まとめ商品|様)$/.test(w));
@@ -294,7 +299,7 @@ function phonePicker(o) {
   const hay = p => `${p.ja_name || ''} ${ltitles[p.sku] || ''}`.normalize('NFKC').toLowerCase();
   const score = p => words.filter(w => hay(p).includes(w)).length;
   const all = D.stock.slice().map(p => ({p, s: matome ? 0 : score(p)})).sort((a, b) => b.s - a.s || (b.p.stock > 0) - (a.p.stock > 0) || String(a.p.cn_name).localeCompare(String(b.p.cn_name)));
-  $('#pkBox').innerHTML = `<div style="margin-top:10px"><b>📷 看图选商品</b> <span class="muted" style="font-size:13px">点图片加一件，可以选好几样（合买就把每一件都点上）。电脑关着也能确认。</span>
+  $('#pkBox').innerHTML = `<div style="margin-top:10px"><b>${edit ? '✏️ 修改这张订单的商品' : '📷 看图选商品'}</b> <span class="muted" style="font-size:13px">${edit ? '用 − ＋ 改数量（减到 0 = 删掉），点图片加漏选的商品。库存按差额自动补扣或退回。' : '点图片加一件，可以选好几样（合买就把每一件都点上）。电脑关着也能确认。'}</span>
       <div id="pkSel" style="margin:8px 0"></div>
       <input id="pkQ" type="search" placeholder="搜中文名 / 日文名 / SKU" style="margin:0 0 8px">
       <div id="pkGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-height:60vh;overflow:auto"></div></div>`;
@@ -305,8 +310,25 @@ function phonePicker(o) {
           <img src="${img(s)}" alt="" style="width:48px;height:48px;object-fit:contain;background:#fff">
           <div style="flex:1;min-width:0;font-size:14px">${full(D.P[s]?.cn_name || s)}<div class="muted" style="font-size:12px">${esc(s)} · 库存 ${D.P[s]?.stock ?? 0}</div></div>
           <button data-dn="${esc(s)}" style="width:40px;padding:6px 0">−</button><b style="min-width:24px;text-align:center">${sel[s]}</b><button data-up="${esc(s)}" style="width:40px;padding:6px 0">＋</button></div>`).join('')
-        + `<label class="row" style="gap:6px;margin:8px 0;font-size:14px"><input type="checkbox" id="pkRem" ${matome ? '' : 'checked'} style="width:auto">记住这个标题，以后同样标题自动认${matome ? '（合买标题每次不一样，不用记）' : ''}</label>
-          <button class="pri" id="pkOk">✓ 确认并扣库存（${ks.reduce((a, s) => a + sel[s], 0)} 件）</button>`;
+        + (edit ? `<div class="row" style="gap:6px;margin:8px 0;font-size:14px;align-items:center">成交价 <input id="pkPrice" type="number" inputmode="numeric" value="${o.price_jpy ?? ''}" style="margin:0;width:120px">円</div>
+          <button class="pri" id="pkEditOk">✓ 保存修改</button>`
+        : `<label class="row" style="gap:6px;margin:8px 0;font-size:14px"><input type="checkbox" id="pkRem" ${matome ? '' : 'checked'} style="width:auto">记住这个标题，以后同样标题自动认${matome ? '（合买标题每次不一样，不用记）' : ''}</label>
+          <button class="pri" id="pkOk">✓ 确认并扣库存（${ks.reduce((a, s) => a + sel[s], 0)} 件）</button>`);
+    if ($('#pkEditOk')) $('#pkEditOk').onclick = async () => {  // 和电脑同一个数据库函数：按差额补扣 / 退回库存
+      const lines = Object.entries(sel).map(([sku, qty]) => ({sku, qty}));
+      const before = Object.fromEntries((o.order_lines || []).map(l => [l.sku, l.qty]));
+      const notes = [...new Set([...Object.keys(before), ...Object.keys(sel)])].map(s => { const a = before[s] || 0, b = sel[s] || 0;
+        return a !== b ? `${D.P[s]?.cn_name || s}：${a} → ${b}${o.counted ? (b > a ? `（库存再扣 ${b - a}）` : `（库存退回 ${a - b}）`) : ''}` : ''; }).filter(Boolean);
+      const price = $('#pkPrice').value;
+      if (String(price) !== String(o.price_jpy ?? '')) notes.push(`成交价：${o.price_jpy ?? '—'} → ${price || '—'} 円`);
+      if (!notes.length) return alert('没有改动');
+      if (!confirm('保存这些修改？\n\n' + notes.join('\n'))) return;
+      $('#pkEditOk').disabled = true;
+      try {
+        await q(sb.rpc('order_edit', {p_order: o.id, p_lines: lines, p_price: price === '' ? null : Number(price)}));
+        buzz(); showOrder(o.id);
+      } catch (e) { alert('没保存成功：' + e.message); $('#pkEditOk').disabled = false; }
+    };
     document.querySelectorAll('[data-up]').forEach(b => b.onclick = () => { sel[b.dataset.up]++; drawSel(); });
     document.querySelectorAll('[data-dn]').forEach(b => b.onclick = () => { if (--sel[b.dataset.dn] <= 0) delete sel[b.dataset.dn]; drawSel(); drawGrid(); });
     if ($('#pkOk')) $('#pkOk').onclick = async () => {
@@ -697,7 +719,7 @@ setInterval(() => { if (!document.hidden && !$('#app').hidden && $('#sheet').hid
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#app').hidden) load(); });
 
 // 自动更新：手机会把网页存一份旧的；打开时去网上看有没有新版本，有就马上换成新的
-const VERSION = '2026-11-26d';
+const VERSION = '2026-12-08a';
 $('#ver').textContent = '版本 ' + VERSION;
 (async () => {
   try {
