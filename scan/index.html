@@ -650,6 +650,15 @@ async function gDraw(s, own = {}) {
   }));
   return gRender(s, P, {bg, ruler, qty});
 }
+// 系统的保存菜单出不来时：全屏显示图片，长按存相册
+async function gFull(b) {
+  const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(b); });
+  const d = document.createElement('div'); d.id = 'gFull';
+  d.style.cssText = 'position:fixed;inset:0;z-index:99;background:#000;display:flex;flex-direction:column;justify-content:center;gap:14px;padding:16px';
+  d.innerHTML = `<div style="text-align:center;font-size:18px;font-weight:700;color:var(--warn)">👇 长按图片 → 选「存储到照片」</div>
+    <img src="${url}" alt="上架图" style="width:100%;background:#fff;-webkit-touch-callout:default"><button class="pri">存好了，关闭</button>`;
+  d.querySelector('button').onclick = () => d.remove(); document.body.appendChild(d);
+}
 function gPanel(l) {
   const box = $('#gBox'), own = {}; let s = null, blob = null, seq = 0, timer = null;
   const file = l.listing_sku.replace(/\*/g, '×') + '.jpg', say = h => { if ($('#gMsg')) $('#gMsg').innerHTML = h; };
@@ -672,7 +681,7 @@ function gPanel(l) {
     $('#gGo').hidden = true; const set = s.kind === 'set';
     box.innerHTML = `<img id="gOut" alt="出好的上架图" style="width:100%;aspect-ratio:1;background:#fff;margin-top:8px;display:block">
       <div id="gMsg"></div><button class="pri" id="gSave" style="margin-top:8px" disabled>⬇ 保存到手机</button>
-      <div class="muted" style="font-size:12.5px;margin:6px 0">苹果手机：弹出来的菜单里选「保存图像」就进相册。也可以长按上面的图保存。</div>
+      <div class="muted" style="font-size:12.5px;margin:6px 0">iPhone：弹出来的菜单往上滑，选「存储图像」就进相册。菜单没出来会放大图片，长按也能存。</div>
       <details style="margin-top:8px"><summary style="padding:8px 0;color:var(--accent);font-weight:700">✏️ 改文字 / 件数 / 照片</summary>
         ${inp('g_title', '图上的标题（日语）', s.title)}${inp('g_size', '尺寸', s.size)}${inp('g_color', '颜色（黑色不显示）', s.color)}
         ${set ? inp('g_set', '套装文字', s.set_text) : inp('g_qty', '画几件', s.quantity, 'number') + inp('g_unit', '单位（枚 / 個 / 本…）', s.unit) + inp('g_qlabel', '数量文字（空着就自动写）', s.qty_label)}
@@ -695,10 +704,12 @@ function gPanel(l) {
       if (!blob) return; const f = new File([blob], file, {type: 'image/jpeg'});
       const keep = s.dirty;
       try {
-        if (navigator.canShare && navigator.canShare({files: [f]}) && matchMedia('(pointer: coarse)').matches) await navigator.share({files: [f]});
+        const touch = matchMedia('(pointer: coarse)').matches;
+        if (touch && navigator.canShare && navigator.canShare({files: [f]})) await navigator.share({files: [f]});
+        else if (touch) await gFull(blob);  // 微信等 App 里打开：没有系统菜单，放大让人长按
         else { const a = document.createElement('a'); a.href = $('#gOut').src; a.download = file; document.body.appendChild(a); a.click(); a.remove(); }
         buzz();
-      } catch (e) { if (e.name !== 'AbortError') say(msg('bad', '没保存成：长按上面的图也能保存')); }
+      } catch (e) { if (e.name !== 'AbortError') await gFull(blob); }
       if (keep) await gKeep(l, s).then(() => { s.dirty = false; if (box.isConnected && $('#gMsg') && !$('#gMsg').textContent) say(msg('ok', '改过的文字已记住，电脑上也会是这样')); })
         .catch(e => { if (box.isConnected) say(msg('warn', '改过的文字没记住：' + esc(e.message))); });
     };
@@ -939,7 +950,7 @@ setInterval(() => { if (!document.hidden && !$('#app').hidden && $('#sheet').hid
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#app').hidden) load(); });
 
 // 自动更新：手机会把网页存一份旧的；打开时去网上看有没有新版本，有就马上换成新的
-const VERSION = '2026-12-20a';
+const VERSION = '2026-12-20b';
 $('#ver').textContent = '版本 ' + VERSION;
 (async () => {
   try {
