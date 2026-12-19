@@ -501,6 +501,223 @@ function copyText(text, what) {
   (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => alert(`${what}已复制`))
     .catch(() => { const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); alert(`${what}已复制`); });
 }
+// ───────── 🖼 一键出图：手机自己画（规则照搬电脑 render_core.py；素材和自动参数由电脑传到图片库 material/）─────────
+const MAT = LIMG.replace(/listing\/$/, 'material/');
+const G_COL = {'ブラック':'#222222','黒':'#222222','黑色':'#222222','レッド':'#ff2637','红色':'#ff2637','ブルー':'#2469db','蓝色':'#2469db','シルバー':'#d7d3dd','银色':'#d7d3dd','ゴールド':'#ceaa48','金色':'#ceaa48','ピンク':'#ec89bd','粉色':'#ec89bd','パープル':'#994dc5','紫色':'#994dc5','グリーン':'#3a9b61','绿色':'#3a9b61','ホワイト':'#eeeeee','白色':'#eeeeee','グレー':'#8c8c8c','灰色':'#8c8c8c','ライトブルー':'#3cb4ea','天蓝':'#3cb4ea','オレンジ':'#ff7a1a','蛍光オレンジ':'#ff6a00','橙色':'#ff7a1a'};
+const G_JP = {'红色':'レッド','蓝色':'ブルー','银色':'シルバー','金色':'ゴールド','粉色':'ピンク','紫色':'パープル','绿色':'グリーン','白色':'ホワイト','灰色':'グレー','天蓝':'ライトブルー','橙色':'オレンジ'};
+const gFont = s => `700 ${Math.max(7, Math.floor(s))}px Meiryo, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Noto Sans CJK JP", sans-serif`;
+let GIDX = null; const GIMG = {};
+async function gIndex() {
+  if (GIDX && Date.now() - GIDX.at < 120000) return GIDX;
+  const r = await fetch(MAT + 'index.json?x=' + Date.now(), {cache: 'no-store'});
+  if (!r.ok) throw new Error('素材还没从电脑传上来：打开一次电脑上的店铺软件，等几分钟');
+  return GIDX = Object.assign(await r.json(), {at: Date.now()});
+}
+function gLoad(url) {  // 网络断一下会自动再试两次
+  const once = () => new Promise((ok, no) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => ok(i); i.onerror = no; i.src = url; });
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  return GIMG[url] = GIMG[url] || once().catch(() => wait(600).then(once)).catch(() => wait(1500).then(once))
+    .catch(() => { delete GIMG[url]; throw new Error('图片没读出来，检查一下网络再试'); });
+}
+function gCanvas(w, h) { const c = document.createElement('canvas'); c.lang = 'ja'; c.width = w; c.height = h; return c; }
+// 去白底 + 裁掉四周空白
+function gProduct(im, rw) {
+  const W = im.naturalWidth || im.width, H = im.naturalHeight || im.height, k = Math.min(1, 1100 / Math.max(W, H));
+  const c = gCanvas(Math.round(W * k), Math.round(H * k)), x = c.getContext('2d', {willReadFrequently: true});
+  x.imageSmoothingQuality = 'high'; x.drawImage(im, 0, 0, c.width, c.height);
+  const D0 = x.getImageData(0, 0, c.width, c.height), a = D0.data; let x0 = c.width, y0 = c.height, x1 = -1, y1 = -1;
+  for (let i = 0, n = 0; i < a.length; i += 4, n++) {
+    if (rw && a[i] >= 242 && a[i + 1] >= 242 && a[i + 2] >= 242) a[i + 3] = 0;
+    if (a[i + 3]) { const px = n % c.width, py = (n - px) / c.width; if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py; }
+  }
+  if (x1 < 0) throw new Error('图片没有可见商品：把「去白底」关掉试试');
+  x.putImageData(D0, 0, 0);
+  const o = gCanvas(x1 - x0 + 1, y1 - y0 + 1); o.getContext('2d').drawImage(c, x0, y0, o.width, o.height, 0, 0, o.width, o.height);
+  return o;
+}
+const gW = (x, s, txt) => { x.font = gFont(s); return x.measureText(txt).width; };
+function gFit(x, txt, w, max, min) { for (let s = max; s >= min; s--) if (gW(x, s, txt) <= w) return s; throw new Error('文字太长，请缩短'); }
+function gTop(x, px, py, txt, s, fill = '#000') { x.font = gFont(s); x.fillStyle = fill; x.textAlign = 'left'; x.textBaseline = 'alphabetic'; x.fillText(txt, px, py + x.measureText(txt).actualBoundingBoxAscent); }
+function gMid(x, px, py, txt, s, fill) {
+  x.font = gFont(s); x.fillStyle = fill; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+  const m = x.measureText(txt); x.fillText(txt, px, py + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2);
+}
+const gContain = (im, w, h) => { const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height, k = Math.min(w / iw, h / ih); return {w: Math.max(1, Math.round(iw * k)), h: Math.max(1, Math.round(ih * k))}; };
+function gPiece(x, p, px, py, b) {
+  x.save(); x.shadowColor = 'rgba(0,0,0,.18)'; x.shadowBlur = 10; x.shadowOffsetX = 3; x.shadowOffsetY = 5;
+  x.drawImage(p, px, py, b.w, b.h); x.restore();
+}
+function gRound(x, a, b, c, d, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(c, b, c, d, r); x.arcTo(c, d, a, d, r); x.arcTo(a, d, a, b, r); x.arcTo(a, b, c, b, r); x.closePath(); }
+function gHeader(x, A, title, color, size, qtyText, qtyNum) {
+  const fs0 = gFit(x, title, 1150, 68, 20), tw = gW(x, fs0, title);
+  gTop(x, 1180 - tw, 22, title, fs0);
+  x.fillStyle = '#000'; x.fillRect(Math.max(20, Math.floor(1180 - tw)), 98, 1180 - Math.max(20, Math.floor(1180 - tw)), 3);
+  const g = [];
+  if (color && !['ブラック', '黒', '黑色', '黑', 'black'].includes(color.toLowerCase())) g.push(['color', G_JP[color] || color]);
+  if (size) g.push(['size', size]);
+  g.push(['qty', qtyText]);
+  let fs, ws, sep, total;
+  for (fs = 45; fs > 15; fs--) {
+    ws = g.map(([ty, tx]) => (ty !== 'size' ? fs : fs * .42) + 9 + gW(x, fs, tx)); sep = gW(x, fs, ' / ');
+    total = ws.reduce((a, b) => a + b, 0) + sep * (g.length - 1); if (total <= 1155) break;
+  }
+  if (total > 1155) throw new Error('参数太长，请缩短尺寸文字');
+  let px = 1180 - total;
+  g.forEach(([ty, tx], i) => {
+    const iw = Math.floor(ty !== 'size' ? fs : fs * .42), ix = Math.floor(px);
+    if (ty === 'color') { x.fillStyle = G_COL[color] || '#999999'; x.beginPath(); x.arc(ix + iw / 2, 115 + iw / 2, iw / 2, 0, 7); x.fill(); }
+    else if (ty === 'size') { const b = gContain(A.ruler, iw, fs); x.drawImage(A.ruler, ix, 115, b.w, b.h); }
+    else {
+      const b = gContain(A.qty, iw, fs + 5), iy = 112 + Math.floor((fs + 5 - b.h) / 2);
+      x.drawImage(A.qty, ix, iy, b.w, b.h);
+      gMid(x, px + b.w / 2, iy + b.h * .31, String(qtyNum), gFit(x, String(qtyNum), b.w * .42, Math.max(9, Math.floor(fs * .42)), 7), '#fff');
+    }
+    gTop(x, px + iw + 9, 113, tx, fs); px += ws[i];
+    if (i < g.length - 1) { gTop(x, px, 113, ' / ', fs); px += sep; }
+  });
+}
+const gGrid = q => { const c = q === 1 ? 1 : q <= 4 ? 2 : Math.ceil(Math.sqrt(q)); return [c, Math.ceil(q / c)]; };
+// s = 参数；P = 每样商品裁好的图；A = 背景和图标
+function gRender(s, P, A) {
+  const title = String(s.title || '').trim(); if (!title) throw new Error('请填写日语商品名称');
+  const c = gCanvas(1200, 1200), x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+  x.fillStyle = '#fff'; x.fillRect(0, 0, 1200, 1200); x.drawImage(A.bg, 0, 180, 1200, 1020);
+  const color = String(s.color || '').trim(), size = String(s.size || '').trim();
+  if (s.kind === 'single') {
+    const q = +s.quantity, p = P[0], unit = String(s.unit || '枚').trim();
+    if (!Number.isInteger(q) || q < 1 || q > 36) throw new Error('件数必须是 1～36');
+    gHeader(x, A, title, color, size, String(s.qty_label || '').trim() || `${q}${unit}${q > 1 && unit !== 'セット' ? 'セット' : ''}`, q);
+    const [cols, rows] = gGrid(q), gap = q <= 4 ? 28 : 16, cw = 1110 / cols, ch = 935 / rows;
+    for (let i = 0; i < q; i++) {
+      const r = Math.floor(i / cols), k = i % cols, off = (cols - Math.min(cols, q - r * cols)) * cw / 2;
+      if (q === 2) {
+        const B = [[405, 210, 770, 540], [25, 650, 770, 540]][i], b = gContain(p, B[2], B[3]);
+        gPiece(x, p, B[0] + Math.floor((B[2] - b.w) / 2), B[1] + Math.floor((B[3] - b.h) / 2), b);
+      } else {
+        const b = gContain(p, Math.max(1, Math.floor(cw - gap)), Math.max(1, Math.floor(ch - gap)));
+        gPiece(x, p, Math.floor(45 + off + k * cw + (cw - b.w) / 2), Math.floor(220 + r * ch + (ch - b.h) / 2), b);
+      }
+    }
+    return c;
+  }
+  const n = P.length, G = 22; if (n < 2 || n > 6) throw new Error('组合图支持 2～6 样商品');
+  if (s.items.some(i => !(+i.quantity >= 1 && +i.quantity <= 12))) throw new Error('组合里每样的件数要在 1～12');
+  gHeader(x, A, title, color, size, s.set_text || `${n}点セット`, n);
+  const score = (co, ro) => {
+    const pw = (1120 - G * (co - 1)) / co, ph = (970 - G * (ro - 1)) / ro - (ro === 1 ? 70 : 58) - 42;
+    return Math.min(...P.map((p, i) => { const [qc, qr] = gGrid(+s.items[i].quantity), k = Math.min((pw / qc - 18) / p.width, (ph / qr - 18) / p.height); return k * k * p.width * p.height; }));
+  };
+  let best = null;
+  for (let co = 1; co <= n; co++) { const ro = Math.ceil(n / co); if (co * ro - n < co) { const v = score(co, ro); if (!best || v > best.v) best = {v, co, ro}; } }
+  const {co, ro} = best, pw = (1120 - G * (co - 1)) / co, ph = (970 - G * (ro - 1)) / ro, cap = ro === 1 ? 70 : 58;
+  P.forEach((p, i) => {
+    const r = Math.floor(i / co), k = i % co, off = (co - Math.min(co, n - r * co)) * (pw + G) / 2;
+    const fx = 40 + off + k * (pw + G), fy = 205 + r * (ph + G), x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.floor(fx + pw), y1 = Math.floor(fy + ph);
+    gRound(x, x0, y0, x1, y1, 22); x.fillStyle = 'rgba(255,255,255,.47)'; x.fill();
+    gRound(x, x0 + 1.5, y0 + 1.5, x1 - 1.5, y1 - 1.5, 21); x.lineWidth = 3; x.strokeStyle = 'rgba(60,60,60,.35)'; x.stroke();
+    const it = s.items[i], q = +it.quantity, [qc, qr] = gGrid(q), cw = (x1 - x0 - 36) / qc, ch = (y1 - cap - 20 - y0 - 18) / qr, gap = q <= 4 ? 18 : 10;
+    for (let j = 0; j < q; j++) {
+      const rr = Math.floor(j / qc), cc = j % qc, of2 = (qc - Math.min(qc, q - rr * qc)) * cw / 2;
+      const b = gContain(p, Math.max(1, Math.floor(cw - gap)), Math.max(1, Math.floor(ch - gap)));
+      gPiece(x, p, Math.floor(x0 + 18 + of2 + cc * cw + (cw - b.w) / 2), Math.floor(y0 + 18 + rr * ch + (ch - b.h) / 2), b);
+    }
+    const label = String(it.label || '').trim(), txt = label ? `${label} ×${q}` : `×${q}`;
+    gRound(x, x0 + 14, y1 - cap + 2, x1 - 14, y1 - 12, 14); x.fillStyle = 'rgba(20,20,20,.92)'; x.fill();
+    gMid(x, (x0 + x1) / 2, y1 - cap / 2 - 5, txt, gFit(x, txt, x1 - x0 - 30, ro <= 2 ? 44 : 34, 14), '#fff');
+  });
+  return c;
+}
+// 这次要用的参数：电脑自动算的 + 上次自己改过的（电脑 / 手机改的都算）
+async function gSpec(l) {
+  const I = await gIndex(), auto = I.spec[l.listing_sku];
+  if (!auto) throw new Error('这个商品的出图资料还没传上来：打开电脑上的店铺软件，等几分钟再试');
+  const s = JSON.parse(JSON.stringify(auto)), sp = (l.fields || {}).img_spec;
+  s.items.forEach(i => { i.remove_white = !!i.remove_white; });
+  if (sp && sp.items && sp.items.map(i => i.sku).join() === s.items.map(i => i.sku).join()) {
+    for (const [k, v] of Object.entries(sp)) if (k !== 'items' && v != null) s[k] = v;
+    s.items = s.items.map((a, i) => ({...a, ...sp.items[i]}));
+  }
+  s.touched = s.touched || [];
+  return s;
+}
+async function gDraw(s, own = {}) {
+  const I = await gIndex();
+  const [bg, ruler, qty] = await Promise.all([['_bg.jpg', 'bg'], ['_ruler.png', 'ruler'], ['_qty.png', 'qty']].map(([f, k]) => gLoad(MAT + f + '?v=' + I.assets[k])));
+  const P = await Promise.all(s.items.map(async it => {
+    if (own[it.sku]) return gProduct(own[it.sku], !!it.remove_white);
+    const m = I.mat[it.sku]; if (!m) throw new Error(`${it.sku} 还没有图片素材：点「换照片」选一张`);
+    return gProduct(await gLoad(MAT + encodeURIComponent(it.sku) + '.webp?v=' + m.v), !!it.remove_white);
+  }));
+  return gRender(s, P, {bg, ruler, qty});
+}
+function gPanel(l) {
+  const box = $('#gBox'), own = {}; let s = null, blob = null, seq = 0, timer = null;
+  const file = l.listing_sku.replace(/\*/g, '×') + '.jpg', say = h => { if ($('#gMsg')) $('#gMsg').innerHTML = h; };
+  const redraw = async () => {
+    const my = ++seq; blob = null; $('#gSave').disabled = true;
+    try {
+      const c = await gDraw(s, own), b = await new Promise(r => c.toBlob(r, 'image/jpeg', .95));
+      if (my !== seq || !box.isConnected) return;
+      const old = $('#gOut').src; blob = b; $('#gOut').src = URL.createObjectURL(b); if (old.startsWith('blob:')) URL.revokeObjectURL(old);
+      $('#gSave').disabled = false; say('');
+    } catch (e) { if (my === seq && box.isConnected) say(msg('bad', esc(e.message))); }
+  };
+  const soon = () => { blob = null; $('#gSave').disabled = true; clearTimeout(timer); timer = setTimeout(redraw, 350); };
+  const mark = id => { s.dirty = true; if (!s.touched.includes(id)) s.touched.push(id); soon(); };
+  const inp = (id, lab, v, ty = 'text') => `<label class="muted" for="${id}">${lab}</label><input id="${id}" type="${ty}" ${ty === 'number' ? 'inputmode="numeric" min="1"' : ''} value="${esc(v ?? '')}">`;
+  $('#gGo').onclick = async () => {
+    $('#gGo').disabled = true; $('#gGo').textContent = '正在画…';
+    try { s = await gSpec(l); } catch (e) { box.innerHTML = msg('bad', esc(e.message)); $('#gGo').disabled = false; $('#gGo').textContent = '🖼 一键出图'; return; }
+    if (!box.isConnected) return;
+    $('#gGo').hidden = true; const set = s.kind === 'set';
+    box.innerHTML = `<img id="gOut" alt="出好的上架图" style="width:100%;aspect-ratio:1;background:#fff;margin-top:8px;display:block">
+      <div id="gMsg"></div><button class="pri" id="gSave" style="margin-top:8px" disabled>⬇ 保存到手机</button>
+      <div class="muted" style="font-size:12.5px;margin:6px 0">苹果手机：弹出来的菜单里选「保存图像」就进相册。也可以长按上面的图保存。</div>
+      <details style="margin-top:8px"><summary style="padding:8px 0;color:var(--accent);font-weight:700">✏️ 改文字 / 件数 / 照片</summary>
+        ${inp('g_title', '图上的标题（日语）', s.title)}${inp('g_size', '尺寸', s.size)}${inp('g_color', '颜色（黑色不显示）', s.color)}
+        ${set ? inp('g_set', '套装文字', s.set_text) : inp('g_qty', '画几件', s.quantity, 'number') + inp('g_unit', '单位（枚 / 個 / 本…）', s.unit) + inp('g_qlabel', '数量文字（空着就自动写）', s.qty_label)}
+        ${s.items.map((it, i) => `<div style="border-top:1px solid var(--line);padding:10px 0"><div class="muted">${esc(it.sku)}</div>
+          ${set ? inp('gl_' + i, '格子下面的名称', it.label) + inp('gn_' + i, '画几件', it.quantity, 'number') : ''}
+          <label style="display:flex;gap:8px;align-items:center;padding:6px 0"><input type="checkbox" id="gr_${i}" ${it.remove_white ? 'checked' : ''} style="width:22px;height:22px;margin:0">去白底</label>
+          <label class="muted" for="gf_${i}">换照片（只用在这一次，电脑上的素材不变）</label><input type="file" accept="image/*" id="gf_${i}"></div>`).join('')}</details>`;
+    const on = (id, f) => { const e = $('#' + id); if (e) e.oninput = () => { f(e); mark(id); }; };
+    on('g_title', e => s.title = e.value); on('g_size', e => s.size = e.value); on('g_color', e => s.color = e.value.trim()); on('g_set', e => s.set_text = e.value);
+    on('g_qty', e => s.quantity = +e.value); on('g_unit', e => s.unit = e.value); on('g_qlabel', e => s.qty_label = e.value);
+    s.items.forEach((it, i) => {
+      on('gl_' + i, e => it.label = e.value); on('gn_' + i, e => it.quantity = +e.value);
+      $('#gr_' + i).onchange = e => { it.remove_white = e.target.checked; if (!own[it.sku]) s.dirty = true; soon(); };
+      $('#gf_' + i).onchange = async e => {
+        const f = e.target.files[0]; if (!f) return; const u = URL.createObjectURL(f);
+        try { own[it.sku] = await gLoad(u); soon(); } catch { say(msg('bad', '这张照片打不开，换一张 jpg / png')); }
+      };
+    });
+    $('#gSave').onclick = async () => {
+      if (!blob) return; const f = new File([blob], file, {type: 'image/jpeg'});
+      const keep = s.dirty;
+      try {
+        if (navigator.canShare && navigator.canShare({files: [f]}) && matchMedia('(pointer: coarse)').matches) await navigator.share({files: [f]});
+        else { const a = document.createElement('a'); a.href = $('#gOut').src; a.download = file; document.body.appendChild(a); a.click(); a.remove(); }
+        buzz();
+      } catch (e) { if (e.name !== 'AbortError') say(msg('bad', '没保存成：长按上面的图也能保存')); }
+      if (keep) await gKeep(l, s).then(() => { s.dirty = false; if (box.isConnected && $('#gMsg') && !$('#gMsg').textContent) say(msg('ok', '改过的文字已记住，电脑上也会是这样')); })
+        .catch(e => { if (box.isConnected) say(msg('warn', '改过的文字没记住：' + esc(e.message))); });
+    };
+    redraw();
+  };
+}
+// 自己改过的参数记进上架资料（和电脑「⑤ 上架图」同一份），先读最新的再改，不碰别的栏目
+async function gKeep(l, s) {
+  const [cur] = await q(sb.from('listings').select('fields').eq('listing_sku', l.listing_sku));
+  const d = new Date(), z = n => String(n).padStart(2, '0'), sp = {};
+  for (const k of ['kind', 'title', 'size', 'color', 'unit', 'quantity', 'qty_label', 'set_text']) sp[k] = s[k] ?? null;
+  sp.items = s.items.map(i => { const o = {}; for (const k of ['sku', 'remove_white', 'label', 'quantity']) if (k in i) o[k] = i[k]; return o; });
+  sp.touched = s.touched.filter(t => /^g_/.test(t));
+  sp.at = `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`;
+  const fields = {...(cur.fields || {}), img_spec: sp};
+  await q(sb.from('listings').update({fields}).eq('listing_sku', l.listing_sku));
+  l.fields = fields; l._f = null;
+}
+
 function showListing(sku) {
   openSheet();
   const l = D.L[sku]; if (!l) { $('#view').innerHTML = msg('bad', '找不到这个上新商品'); return; }
@@ -515,6 +732,8 @@ function showListing(sku) {
     ${lPaused(l) ? `<div class="card" style="border-color:var(--warn)"><b class="warn">⏸ ${t(l.paused_at)} 买家合买，煤炉把这件自动「公開停止」了</b>
       <div style="font-size:14px;margin:6px 0">库存已按合买单（${esc(l.paused_mid)}）扣掉。${stock > 0 ? `还有 <b>${stock}</b> ${/[+*]/.test(sku) ? '套' : '件'}：${l.mercari_item_id ? '点下面「在煤炉打开这个商品」' : '在煤炉 App 找到这件'}，点「公開する」重新公开（链接不变）。` : '库存 0：在煤炉上保持停止就行。'}</div>
       <button class="pri" id="unpause">✅ ${stock > 0 ? '已重新公开' : '知道了'}</button></div>` : ''}
+    <div class="card"><b>🖼 上架图</b> <span class="muted" style="font-size:13px">1200×1200，和电脑同一套版式，电脑关着也能出</span>
+      <button class="pri" id="gGo" style="margin-top:8px">🖼 一键出图</button><div id="gBox"></div></div>
     <div class="card"><b>📋 煤炉商品链接</b> <span class="muted" style="font-size:13px">贴上后自动变「已上架」</span>
       <input id="midIn" value="${esc(l.mercari_item_id || '')}" placeholder="在煤炉 App 点「共有」→ 复制链接，贴到这里" style="margin:8px 0 6px">
       <button class="pri" id="midSave">保存链接</button><div id="midMsg"></div></div>
@@ -533,7 +752,7 @@ function showListing(sku) {
     ${l.mercari_item_id ? `<a href="https://jp.mercari.com/item/${esc(l.mercari_item_id)}" target="_blank" rel="noopener"><button>在煤炉打开这个商品 ↗</button></a>` : ''}
     <!-- 链接框和 AI 回复在上面 -->
     <div class="card"><b>上架状态</b><div class="row" style="margin-top:8px">${['待上架', '已上架', '停售'].map(s => `<button data-st="${s}" class="${s === l.status ? 'pri' : ''}" style="flex:1">${s}</button>`).join('')}</div>
-      <p class="muted" style="font-size:12.5px">改价格、标题、出图请在电脑上改。</p></div>`;
+      <p class="muted" style="font-size:12.5px">改价格、标题请在电脑上改。</p></div>`;
   const tryDraw = () => {
     const v = +$('#tryP').value, r = lProfit(l, v);
     $('#tryOut').innerHTML = !r ? '<span class="muted">缺成本，算不了</span>' : `到手 <b>${yen(Math.floor(v * (1 - D.fee)))}</b>　利润 <b class="${r.p < 0 ? 'bad' : r.m < .35 ? 'warn' : 'ok'}" style="font-size:22px">${r.p < 0 ? '−' : ''}${yen(Math.abs(r.p))}</b>　<b class="${r.p < 0 ? 'bad' : r.m < .35 ? 'warn' : 'ok'}">${(r.m * 100).toFixed(1)}%</b>
@@ -579,6 +798,7 @@ function showListing(sku) {
     } catch (e) { $('#aiOut').innerHTML = msg('bad', '没发出去：' + esc(e.message)); }
     finally { if ($('#aiGo')) $('#aiGo').disabled = false; }
   };
+  gPanel(l);
   $('#cpT').onclick = () => copyText(lTitle(l), '标题');
   $('#cpD').onclick = () => copyText(l.description || '', '商品说明');
   document.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
@@ -719,7 +939,7 @@ setInterval(() => { if (!document.hidden && !$('#app').hidden && $('#sheet').hid
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('#app').hidden) load(); });
 
 // 自动更新：手机会把网页存一份旧的；打开时去网上看有没有新版本，有就马上换成新的
-const VERSION = '2026-12-08a';
+const VERSION = '2026-12-20a';
 $('#ver').textContent = '版本 ' + VERSION;
 (async () => {
   try {
